@@ -148,6 +148,11 @@ namespace ManagerServer.HttpHandlers.Profile
                 if (!string.IsNullOrWhiteSpace(formData.Password))
                 {
                     userRecord.Password = BCrypt.Net.BCrypt.HashPassword(formData.Password);
+
+                    // Changing the password logs out every other device; only the session making the change survives
+                    var currentSession = UserCookie.Deserialize(Request.Cookies["session"])?.UserSession;
+                    userRecord.Sessions = (userRecord.Sessions ?? new List<UserSession>()).Where(x => x.Key == currentSession).ToList();
+
                     await ApplicationData.Users.Save(userRecord);
                 }
             }

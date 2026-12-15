@@ -140,6 +140,7 @@ namespace ManagerServer.HttpHandlers
             user.Password = BCrypt.Net.BCrypt.HashPassword(formData.Password);
             user.PasswordResetToken = null;
             user.PasswordResetTokenExpiry = default;
+            user.Sessions?.Clear();
             await ApplicationData.Users.Save(user);
 
             Response.Redirect(new ResetPassword { PasswordUpdated = true }.ToUrl());
