@@ -19,6 +19,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Threading.RateLimiting;
 using System.Threading.Tasks;
 using ManagerServer.Extensions;
 
@@ -116,6 +117,38 @@ namespace ManagerServer
 
             builder.Services.AddEndpointsOpenApi();
 
+            // A script can send requests faster than the server finishes them, and with nothing in the way they
+            // all start at once, each holding a thread, until the browser UI stalls with them. Requests that
+            // carry an API credential therefore share one permit per core. The rest wait their turn without
+            // holding a thread, which simply slows an eager script down to the pace the server can keep, and
+            // only once the queue is full are they turned away with 429. Browser sessions authenticate with a
+            // cookie and are not limited, whichever path they call.
+            builder.Services.AddRateLimiter(options =>
+            {
+                options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+                options.OnRejected = (context, cancellationToken) =>
+                {
+                    context.HttpContext.Response.Headers.RetryAfter = "1";
+                    return ValueTask.CompletedTask;
+                };
+
+                options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+                {
+                    var headers = context.Request.Headers;
+                    var hasApiCredential = headers.ContainsKey(HeaderNames.Authorization) || headers.ContainsKey("X-API-KEY");
+
+                    if (!hasApiCredential) return RateLimitPartition.GetNoLimiter("browser");
+
+                    return RateLimitPartition.GetConcurrencyLimiter("api", _ => new ConcurrencyLimiterOptions
+                    {
+                        PermitLimit = Environment.ProcessorCount,
+                        QueueLimit = 200,
+                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+                    });
+                });
+            });
+
             var app = builder.Build();
 
             if (!string.IsNullOrEmpty(servedBy))
@@ -178,6 +211,7 @@ namespace ManagerServer
                 }
             });
 
+            app.UseRateLimiter(); // Ahead of authentication, so a script retrying a wrong password queues before it reaches BCrypt.
             app.UseMiddleware<UserResolutionMiddleware>();
             app.MapResumableUpload();
 
