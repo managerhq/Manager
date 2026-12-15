@@ -238,7 +238,7 @@ namespace ManagerServer.HttpHandlers.Api2
                             var accessToken = database.SingleOrDefault<AccessToken>(tuple.Item2);
                             if (accessToken != null)
                             {
-                                if (BCrypt.Net.BCrypt.Verify(tuple.Item3.ToString(), accessToken.Password))
+                                if (Helpers.VerifiedSecrets.Verify(tuple.Item3.ToString(), accessToken.Password))
                                 {
                                     var dict = Request.Query.ToDictionary(x => x.Key, x => x.Value.ToString());
                                     var json = Newtonsoft.Json.JsonConvert.SerializeObject(dict);

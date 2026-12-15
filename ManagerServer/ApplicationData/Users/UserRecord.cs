@@ -30,7 +30,7 @@ namespace ManagerServer
             {
                 try
                 {
-                    if (BCrypt.Net.BCrypt.Verify(password, e))
+                    if (Helpers.VerifiedSecrets.Verify(password, e))
                     {
                         if (MultifactorAuthentication.HasValue && Verified)
                         {
