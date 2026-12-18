@@ -49,20 +49,19 @@ namespace ManagerServer
 
         public decimal PrefixSum(DateTime date)
         {
-            int index = FindPreviousIndex(date);
-            if (index == -1) return 0; // No earlier date, return 0
-
-            index += 1; // Convert to 1-based index
             var sum = 0m;
-            while (index > 0)
+            int index = FindPreviousIndex(date);
+            if (index >= 0) // Dates added after the first UpdateMany live in _moreDates only
             {
-                sum = sum.SafeAdd(_tree[index]);
-                index -= index & -index; // Move to parent
+                index += 1; // Convert to 1-based index
+                while (index > 0)
+                {
+                    sum = sum.SafeAdd(_tree[index]);
+                    index -= index & -index; // Move to parent
+                }
             }
 
-            sum += _moreDates.TakeWhile(x => x.Key <= date).Select(x => x.Value).SafeSum();
-
-            return sum;
+            return sum.SafeAdd(_moreDates.TakeWhile(x => x.Key <= date).Select(x => x.Value).SafeSum());
         }
 
         public decimal RangeSum(DateTime startDate, DateTime endDate)
