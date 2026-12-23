@@ -551,7 +551,16 @@ namespace ManagerServer
         internal async Task ConvertFromLegacy(string fileId)
         {
             await ManagerServer.Model.Obsolete.Obsolete53.PersistentDictionary.ConvertFromLegacy(fs, $"Businesses/{fileId}.manager");
+            Reset(fileId);
+        }
+
+        // The file behind this business was replaced on disk, so the cached state
+        // (including a sticky Invalid/Corrupted status) no longer describes it.
+        // Refresh() won't do this: it keeps the existing entry for a name that still exists.
+        void Reset(string fileId)
+        {
             Refresh();
+            if (businesses.ContainsKey(fileId)) businesses[fileId] = new Database();
         }
 
         internal async Task<long> GetFileSize(string fileId)
@@ -676,6 +685,8 @@ namespace ManagerServer
 
             try { File.Delete(input); } catch { }
             try { File.Delete(output); } catch { }
+
+            Reset(fileId);
         }
 
         private static string GetSqlitePath()
