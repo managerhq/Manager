@@ -88,8 +88,13 @@ namespace ManagerServer.HttpHandlers.Businesses.Business
 
                 if (form.TryGetValue(nameof(BatchDelete), out var batchDelete))
                 {
-                    var batchDeleteKeys = batchDelete.Select(x => new Guid(Convert.FromBase64String(x))).ToArray();
-                    ApplicationData.Businesses.Process(Business, batchDeleteKeys, GetUserName());
+                    if (this.GetCurrentUserPermissions(Business).CanDelete(this.GetType().Namespace))
+                    {
+                        // Only rows of this table can be deleted from this table.
+                        var database = ApplicationData.Businesses.Get(Business);
+                        var batchDeleteKeys = batchDelete.Select(x => new Guid(Convert.FromBase64String(x))).Where(x => database.SingleOrDefault(x) is T).ToArray();
+                        ApplicationData.Businesses.Process(Business, batchDeleteKeys, GetUserName());
+                    }
                     Response.Redirect(this.ToUrl());
                     return;
                 }                

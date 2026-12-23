@@ -78,7 +78,9 @@ namespace ManagerServer.HttpHandlers.Businesses.Business
                         if (userPermissions.CanDelete(this.GetType().Namespace))
                         {
                             var items = item.Split(',').Select(x => Convert.FromBase64String(x)).ToArray();
-                            ApplicationData.Businesses.Process(Business, items.Where(x => x.Length == 16).Select(x => new Guid(x)).ToArray(), GetUserName());
+                            // Only rows of this list can be deleted from this list.
+                            var database = ApplicationData.Businesses.Get(Business);
+                            ApplicationData.Businesses.Process(Business, items.Where(x => x.Length == 16).Select(x => new Guid(x)).Where(x => database.SingleOrDefault(x) is T).ToArray(), GetUserName());
                             Response.Redirect(this.ToUrl());
                             return;
                         }
