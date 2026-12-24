@@ -24,8 +24,9 @@ namespace ManagerServer.HttpHandlers.Businesses.Business
 
         public override Task ProcessRequest()
         {
-            // Content-only requests skip the page shell, which is where view permission is otherwise checked.
-            if ((ContentOnly == true || ContentOnlyForIframe == true) && GetCurrentUser() != null && !CanViewContent())
+            // View permission is otherwise checked while drawing the page shell, which content-only requests
+            // skip and which posts and other writes never reach.
+            if ((Request.Method != "GET" || ContentOnly == true || ContentOnlyForIframe == true) && GetCurrentUser() != null && !CanViewContent())
             {
                 Response.StatusCode = 403;
                 return Task.CompletedTask;

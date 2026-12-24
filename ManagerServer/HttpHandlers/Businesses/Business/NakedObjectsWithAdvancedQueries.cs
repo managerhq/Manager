@@ -1053,6 +1053,14 @@ namespace ManagerServer.HttpHandlers.Businesses.Business
                         customTable.NakedTable = this.GetType().GetCustomAttribute<GuidAttribute>().Value;
                         customTable.Key = AdvancedSearch ?? Guid.CreateVersion7();
 
+                        // An existing key can only be saved over if it already holds an advanced query.
+                        var existing = ApplicationData.Businesses.Get(Business).SingleOrDefault(customTable.Key);
+                        if (existing != null && existing is not ManagerServer.Model.AdvancedQuery)
+                        {
+                            Response.StatusCode = 400;
+                            return;
+                        }
+
                         ApplicationData.Businesses.Process(Business, customTable, GetUserName());
 
                         if (!AdvancedSearch.HasValue)
@@ -1077,7 +1085,11 @@ namespace ManagerServer.HttpHandlers.Businesses.Business
                     }
                     else
                     {
-                        ApplicationData.Businesses.Process(Business, AdvancedSearch.Value, GetUserName());
+                        // Only an advanced query can be deleted here.
+                        if (AdvancedSearch.HasValue && ApplicationData.Businesses.Get(Business).SingleOrDefault(AdvancedSearch.Value) is ManagerServer.Model.AdvancedQuery)
+                        {
+                            ApplicationData.Businesses.Process(Business, AdvancedSearch.Value, GetUserName());
+                        }
                         var redirect = (NakedObjectsWithAdvancedQueries)this.MemberwiseClone();
                         redirect.EditAdvancedSearch = false;
                         redirect.AdvancedSearch = null;
