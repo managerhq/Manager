@@ -46,6 +46,17 @@ namespace ManagerServer
             return new UserContext() { Business = business, Username = user.Username, UserPermissions = userPermissions };
         }
 
+        // A route's permission covers objects of its own type only, so a key written or deleted through it
+        // must be free or hold an object of that type, and must not be another type's key.
+        private static bool KeyFitsType(string business, Guid key, Type objectType, out ManagerServer.Model.Object existing)
+        {
+            existing = null;
+            if (key != ManagerServer.Model.Object.GetGuidByType(objectType) && ManagerServer.Model.Object.GetTypeByGuid(key) != null) return false;
+            if (key == Guid.Empty) return true;
+            existing = ApplicationData.Instance.Businesses.Get(business).SingleOrDefault(key);
+            return existing == null || existing.GetType() == objectType;
+        }
+
         private static JsonElement MergePatch(JsonElement original, JsonElement patch)
         {
             if (patch.ValueKind != JsonValueKind.Object)
@@ -127,7 +138,7 @@ namespace ManagerServer
 
                         var o = ApplicationData.Instance.Businesses.Get(userContext.Business).SingleOrDefault(key);
 
-                        if (o == null) return Results.NotFound();
+                        if (o == null || o.GetType() != formType.BaseType.GetGenericArguments()[0]) return Results.NotFound();
 
                         if (!userContext.UserPermissions.CanView(formType.Namespace))
                         {
@@ -187,6 +198,9 @@ namespace ManagerServer
 
                         var objectType = formType.BaseType.GetGenericArguments()[0];
 
+                        if (!KeyFitsType(userContext.Business, key, objectType, out var existing)) return Results.NotFound();
+                        if (existing == null && !userContext.UserPermissions.CanCreate(formType.Namespace)) return Results.Unauthorized();
+
                         using var reader = new StreamReader(context.Request.Body);
                         var json = await reader.ReadToEndAsync();
 
@@ -213,8 +227,10 @@ namespace ManagerServer
                     {
                         var userContext = GetUserContext(context.Request);
 
-                        if (!userContext.UserPermissions.CanUpdate(formType.Namespace)) return Results.Unauthorized();
-                       
+                        if (!userContext.UserPermissions.CanDelete(formType.Namespace)) return Results.Unauthorized();
+
+                        if (!KeyFitsType(userContext.Business, key, formType.BaseType.GetGenericArguments()[0], out _)) return Results.NotFound();
+
                         ApplicationData.Instance.Businesses.Process(userContext.Business, key, userContext.Username);
 
                         return Results.Accepted();
@@ -281,7 +297,7 @@ namespace ManagerServer
                         var objectType = formType.BaseType.GetGenericArguments()[0];
                         var existing = ApplicationData.Instance.Businesses.Get(userContext.Business).SingleOrDefault(key);
 
-                        if (existing == null) return Results.NotFound();
+                        if (existing == null || existing.GetType() != objectType) return Results.NotFound();
 
                         using var reader = new StreamReader(context.Request.Body);
                         var json = await reader.ReadToEndAsync();
