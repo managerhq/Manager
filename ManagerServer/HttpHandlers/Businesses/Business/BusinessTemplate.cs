@@ -22,6 +22,29 @@ namespace ManagerServer.HttpHandlers.Businesses.Business
         [InheritedProtoMember(100)] public string Business { get; set; }
         [InheritedProtoMember(101)] public string Referrer;
 
+        public override Task ProcessRequest()
+        {
+            // Content-only requests skip the page shell, which is where view permission is otherwise checked.
+            if ((ContentOnly == true || ContentOnlyForIframe == true) && GetCurrentUser() != null && !CanViewContent())
+            {
+                Response.StatusCode = 403;
+                return Task.CompletedTask;
+            }
+
+            return base.ProcessRequest();
+        }
+
+        private bool CanViewContent()
+        {
+            if (IsAdministrator()) return true;
+            if (Business == null) return false;
+            var userPermissions = GetCurrentUserPermissions(Business);
+            if (userPermissions.FullAccess) return true;
+            if (this is EmailForm || this is Start) return true;
+            if (this is History) return false;
+            return userPermissions.CanView(this.GetType().Namespace);
+        }
+
         protected sealed override void InnerHead()
         {
             using (Script())
