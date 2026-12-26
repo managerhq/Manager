@@ -60,6 +60,23 @@
     <EmbeddedResource Include="Assets\Translations\**\*.json" />
   </ItemGroup>
 
+  <!-- Fails the build on mechanical defects in the translation files (stray whitespace, broken
+       placeholders, corrupted text). Runs only when a translation file has changed, and is skipped
+       on machines without Node.js. -->
+  <ItemGroup>
+    <TranslationCheckInput Include="Assets\Translations\*.json;Assets\check-translations.mjs" />
+  </ItemGroup>
+
+  <Target Name="CheckTranslations" BeforeTargets="BeforeBuild" Inputs="@(TranslationCheckInput)" Outputs="$(IntermediateOutputPath)translations.checked">
+    <Exec Command="node --version" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="NodeExitCode" />
+    </Exec>
+    <Message Condition="'$(NodeExitCode)' != '0'" Text="Node.js not found, translation check skipped." />
+    <Exec Condition="'$(NodeExitCode)' == '0'" Command="node Assets/check-translations.mjs" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <MakeDir Condition="'$(NodeExitCode)' == '0'" Directories="$(IntermediateOutputPath)" />
+    <Touch Condition="'$(NodeExitCode)' == '0'" Files="$(IntermediateOutputPath)translations.checked" AlwaysCreate="true" />
+  </Target>
+
   <ItemGroup>
     <PackageReference Include="AWSSDK.DynamoDBv2" Version="4.0.109.3" />
     <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />

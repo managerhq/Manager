@@ -610,7 +610,7 @@
     "MoreThan": "Daha fazla",
     "Motor_vehicle_expenses": "Motorlu taşıt giderleri",
     "MultiFactorAuthenticationLogin": "Hesabınız çok faktörlü kimlik doğrulama kullanılarak güvence altına alınmıştır. Giriş yapmak için, çok faktörlü kimlik doğrulama cihazınızı görüntüleyin ve yukarıdaki kimlik doğrulama kodunu girin.",
-    "MultiFactorAuthenticationSetup": "Yönetici tarafından hesabınızın güvenliğini artırmak için çok faktörlü kimlik doğrulama uygulanmıştır. Bu güvenlik önlemi kapsamında, çok faktörlü kimlik doğrulama uygulamanızla aşağıdaki QR kodunu tarayarak ve cihazınızda görüntülenen kimlik doğrulama kodunu girerek çok faktörlü kimlik doğrulamayı kurmanız gerekmektedir.\n",
+    "MultiFactorAuthenticationSetup": "Yönetici tarafından hesabınızın güvenliğini artırmak için çok faktörlü kimlik doğrulama uygulanmıştır. Bu güvenlik önlemi kapsamında, çok faktörlü kimlik doğrulama uygulamanızla aşağıdaki QR kodunu tarayarak ve cihazınızda görüntülenen kimlik doğrulama kodunu girerek çok faktörlü kimlik doğrulamayı kurmanız gerekmektedir.",
     "MultiUserAccessNotAvailableInDesktopEdition": "Çoklu kullanıcı erişimi masaüstü sürümünde mevcut değildir.",
     "MultipleRates": "Çoklu Oran",
     "MultipleValueCustomFields": "Çoklu Değer Özel Alanları",
