@@ -1047,6 +1047,7 @@ namespace ManagerServer.Globalization
         public static string QtyToDeliver => Get(nameof(QtyToDeliver)) ?? "Qty to deliver";
         public static string QtyToInvoice => Get(nameof(QtyToInvoice)) ?? "Qty to invoice";
         public static string QtyToReceive => Get(nameof(QtyToReceive)) ?? "Qty to receive";
+        public static string QtyAwaitingInvoice => Get(nameof(QtyAwaitingInvoice)) ?? "Qty awaiting invoice";
         public static string Quote => Get(nameof(Quote)) ?? "Quote";
         public static string QuoteNumber => Get(nameof(QuoteNumber)) ?? "Quote number";
         public static string Rate => Get(nameof(Rate)) ?? "Rate";

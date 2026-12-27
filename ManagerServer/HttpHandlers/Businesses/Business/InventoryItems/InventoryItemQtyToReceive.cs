@@ -35,7 +35,8 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.InventoryItems
                 .Select(x => new Tuple<Supplier, decimal>(x.Supplier, x.QtyToReceive))
                 .ToArray();
 
-            context.Set<Array>(list.GroupBy(x => x.Item1).Select(x => new Tuple<Supplier, decimal>(x.Key, x.Sum(y => y.Item2))).OrderByDescending(x => Math.Abs(x.Item2)).ToArray());
+            // Negative balances are items received but not yet invoiced. They belong to the Qty Awaiting Invoice screen.
+            context.Set<Array>(list.GroupBy(x => x.Item1).Select(x => new Tuple<Supplier, decimal>(x.Key, x.Sum(y => y.Item2))).Where(x => x.Item2 >= 0m).OrderByDescending(x => x.Item2).ToArray());
 
             base.InnerGet4(context);
         }

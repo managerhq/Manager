@@ -61,50 +61,36 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.Customers
         {
             var database = ApplicationData.Businesses.Get(Business);
 
-            var list = new List<Item>();
-
-            list.AddRange(database.OfType<DeliveryNote>()
-                .SelectMany(x => x.GetGeneralLedgerTransactions(database))
-                .Where(x => x.GeneralLedgerAccount.IsInventoryOnHand)
-                .Where(x => x.Customer != null)
-                .Where(x => x.InventoryItem != null)
-                .Where(x => x.QtyToDeliver != 0m)
-                .Select(x => new Item() { InventoryItem = x.InventoryItem, Customer = x.Customer, Qty = x.QtyToDeliver }));
-
-            list.AddRange(database.OfType<SalesInvoice>()
-                .SelectMany(x => x.GetGeneralLedgerTransactions(database))
-                .Where(x => x.GeneralLedgerAccount.IsInventoryOnHand)
-                .Where(x => x.Customer != null)
-                .Where(x => x.InventoryItem != null)
-                .Where(x => x.QtyToDeliver != 0m)
-                .Select(x => new Item() { InventoryItem = x.InventoryItem, Customer = x.Customer, Qty = x.QtyToDeliver }));
-
-            list.AddRange(database.OfType<CreditNote>()
-                .SelectMany(x => x.GetGeneralLedgerTransactions(database))
-                .Where(x => x.GeneralLedgerAccount.IsInventoryOnHand)
-                .Where(x => x.Customer != null)
-                .Where(x => x.InventoryItem != null)
-                .Where(x => x.QtyToDeliver != 0m)
-                .Select(x => new Item() { InventoryItem = x.InventoryItem, Customer = x.Customer, Qty = x.QtyToDeliver }));
-
-            list.AddRange(database.OfType<InventoryItemStartingBalance>()
-                .SelectMany(x => x.GetGeneralLedgerTransactions(database))
-                .Where(x => x.GeneralLedgerAccount.IsInventoryOnHand)
-                .Where(x => x.Customer != null)
-                .Where(x => x.InventoryItem != null)
-                .Where(x => x.QtyToDeliver != 0m)
-                .Select(x => new Item() { InventoryItem = x.InventoryItem, Customer = x.Customer, Qty = x.QtyToDeliver }));
-
-            if (Customer.HasValue) list = list.Where(x => x.Customer.Key == Customer.Value).ToList();
-
-            list = list.GroupBy(x => new { x.InventoryItem, x.Customer }).Select(x => new Item() { InventoryItem = x.Key.InventoryItem, Customer = x.Key.Customer, Qty = x.Sum(y => y.Qty) }).ToList();
-            list = list.OrderByDescending(x => x.Qty != 0m).ThenBy(x => x.Customer.GetCodeAndName()).ThenByDescending(x => Math.Abs(x.Qty)).ToList();
+            // Negative balances are items delivered but not yet invoiced. They belong to the Qty to Invoice screen.
+            var list = GetBalances(database, Customer).Where(x => x.Qty >= 0m).ToList();
+            list = list.OrderByDescending(x => x.Qty != 0m).ThenBy(x => x.Customer.GetCodeAndName()).ThenByDescending(x => x.Qty).ToList();
 
             context.Set<Array>(list.ToArray());
 
             if (list.Any()) context.Set(new BatchOperation() { Name = Strings.NewDeliveryNote });
 
             base.InnerGet4(context);
+        }
+
+        // Balance per customer and inventory item. Positive: invoiced but not delivered. Negative: delivered but not invoiced.
+        internal static List<Item> GetBalances(Database database, Guid? customer)
+        {
+            var inventoryTransactions = new List<Transaction>();
+            inventoryTransactions.AddRange(database.OfType<DeliveryNote>());
+            inventoryTransactions.AddRange(database.OfType<SalesInvoice>());
+            inventoryTransactions.AddRange(database.OfType<CreditNote>());
+            inventoryTransactions.AddRange(database.OfType<InventoryItemStartingBalance>());
+
+            return inventoryTransactions
+                .SelectMany(x => x.GetGeneralLedgerTransactions(database))
+                .Where(x => x.GeneralLedgerAccount.IsInventoryOnHand)
+                .Where(x => x.Customer != null)
+                .Where(x => x.InventoryItem != null)
+                .Where(x => x.QtyToDeliver != 0m)
+                .Where(x => !customer.HasValue || x.Customer.Key == customer.Value)
+                .GroupBy(x => new { x.InventoryItem, x.Customer })
+                .Select(x => new Item() { InventoryItem = x.Key.InventoryItem, Customer = x.Key.Customer, Qty = x.Sum(y => y.QtyToDeliver) })
+                .ToList();
         }
 
         public override Tuple<string, byte[]>[] GetBatchOperation(Item[] rows)

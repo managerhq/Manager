@@ -205,73 +205,67 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.Customers
             return rows.Select(x => totals.TryGetValue(x.Key, out int value) ? new Tuple<int, BusinessTemplate>(value, new DeliveryNotes.DeliveryNotes() { Business = Business, Customer = x.Key, Referrer = referrer }) : null).ToArray();
         }
 
+        private Dictionary<Guid, decimal[]> qtyToDeliverBalances = null;
+        private Dictionary<Guid, decimal[]> QtyToDeliverBalances(ManagerServer.Model.Customer[] rows)
+        {
+            if (qtyToDeliverBalances == null)
+            {
+                var database = ApplicationData.Businesses.Get(Business);
+                var customers = new HashSet<Guid>(rows.Select(x => x.Key));
+
+                var transactions = new List<ManagerServer.Query.GeneralLedger.GeneralLedgerTransaction>();
+                transactions.AddRange(database.OfType<DeliveryNote>().Where(x => x.Customer.HasValue && customers.Contains(x.Customer.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
+                transactions.AddRange(database.OfType<SalesInvoice>().Where(x => x.Customer.HasValue && customers.Contains(x.Customer.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
+                transactions.AddRange(database.OfType<CreditNote>().Where(x => x.Customer.HasValue && customers.Contains(x.Customer.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
+                transactions.AddRange(database.OfType<InventoryItemStartingBalance>().SelectMany(x => x.GetGeneralLedgerTransactions(database)));
+
+                // One balance per inventory item. Positive: invoiced but not delivered. Negative: delivered but not invoiced.
+                qtyToDeliverBalances = transactions
+                    .Where(x => x.GeneralLedgerAccount.IsInventoryOnHand)
+                    .Where(x => x.InventoryItem != null)
+                    .Where(x => x.Customer != null)
+                    .GroupBy(x => x.Customer.Key)
+                    .ToDictionary(x => x.Key, x => x.GroupBy(x => x.InventoryItem).Select(x => x.Sum(y => y.QtyToDeliver)).ToArray());
+            }
+            return qtyToDeliverBalances;
+        }
+
         [Right]
         [Guid("c503a0c0-084d-4820-82f6-52c61cd14d9c")]
-        [Guide("The `Qty to Deliver` column displays the total quantity of items sold but not yet delivered to this customer.")]
+        [Guide("The `Qty to Deliver` column displays the total quantity of items invoiced to this customer but not yet delivered.")]
         [Guide("This helps you track pending deliveries and manage your fulfillment obligations.")]
+        [Guide("Items delivered but not yet invoiced do not reduce this figure. They are shown in the `Qty to Invoice` column.")]
         [Guide("Click the number to see a detailed breakdown by inventory item.")]
         [LinkGuide("For more information, see:", typeof(CustomersQtyToDeliver))]
         public Tuple<decimal, BusinessTemplate>[] GetQtyToDeliver(ManagerServer.Model.Customer[] rows)
         {
             var referrer = this.ToUrl();
-            var output = new List<Tuple<decimal, BusinessTemplate>>();
-            var database = ApplicationData.Businesses.Get(Business);
-            var customers = new HashSet<Guid>(rows.Select(x => x.Key));
+            var balances = QtyToDeliverBalances(rows);
 
-            var transactions = new List<ManagerServer.Query.GeneralLedger.GeneralLedgerTransaction>();
-            transactions.AddRange(database.OfType<DeliveryNote>().Where(x => x.Customer.HasValue && customers.Contains(x.Customer.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
-            transactions.AddRange(database.OfType<SalesInvoice>().Where(x => x.Customer.HasValue && customers.Contains(x.Customer.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
-            transactions.AddRange(database.OfType<CreditNote>().Where(x => x.Customer.HasValue && customers.Contains(x.Customer.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
-            transactions.AddRange(database.OfType<InventoryItemStartingBalance>().SelectMany(x => x.GetGeneralLedgerTransactions(database)));
-
-            var balances = transactions
-                .Where(x => x.GeneralLedgerAccount.IsInventoryOnHand)
-                .Where(x => x.InventoryItem != null)
-                .Where(x => x.Customer != null)
-                .GroupBy(x => x.Customer.Key)
-                .ToDictionary(x => x.Key, x => x.GroupBy(x => x.InventoryItem).Select(x => x.Sum(y => y.QtyToDeliver)).ToArray());
-
-            foreach (var e in rows)
+            return rows.Select(e =>
             {
-                var total = balances.TryGetValue(e.Key, out decimal[] amounts) ? amounts.Sum() : 0m;
-
-                output.Add(new Tuple<decimal, BusinessTemplate>(total, new CustomersQtyToDeliver() { Business = Business, Customer = e.Key, Referrer = referrer }));
-            }
-
-            return output.ToArray();
+                var total = balances.TryGetValue(e.Key, out decimal[] amounts) ? amounts.Where(x => x > 0m).Sum() : 0m;
+                return new Tuple<decimal, BusinessTemplate>(total, new CustomersQtyToDeliver() { Business = Business, Customer = e.Key, Referrer = referrer });
+            }).ToArray();
         }
 
-        /*
         [Right]
         [Guid("4d373239-5413-4b21-88b2-f5b1beea18f2")]
-        public Tuple<decimal, BusinessTemplate>[] GetQtyToInvoice(Manager.Model.Customer[] rows)
+        [Guide("The `Qty to Invoice` column displays the total quantity of items delivered to this customer but not yet invoiced.")]
+        [Guide("This helps you make sure that everything you have delivered is eventually invoiced.")]
+        [Guide("Click the number to see a detailed breakdown by inventory item.")]
+        [LinkGuide("For more information, see:", typeof(CustomersQtyToInvoice))]
+        public Tuple<decimal, BusinessTemplate>[] GetQtyToInvoice(ManagerServer.Model.Customer[] rows)
         {
             var referrer = this.ToUrl();
-            var output = new List<Tuple<decimal, BusinessTemplate>>();
-            var database = Manager.ApplicationData.Businesses.Get(FileID);
-            var customers = new HashSet<Guid>(rows.Select(x => x.Key));
+            var balances = QtyToDeliverBalances(rows);
 
-            var transactions = new List<Manager.Query.GeneralLedger.GeneralLedgerTransaction>();
-            transactions.AddRange(database.OfType<DeliveryNote>().Where(x => x.Customer.HasValue && customers.Contains(x.Customer.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
-            transactions.AddRange(database.OfType<SalesInvoice>().Where(x => x.Customer.HasValue && customers.Contains(x.Customer.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
-            transactions.AddRange(database.OfType<CreditNote>().Where(x => x.Customer.HasValue && customers.Contains(x.Customer.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
-
-            var balances = transactions
-                .Where(x => x.InventoryItem != null)
-                .Where(x => x.Customer != null)
-                .GroupBy(x => x.Customer.Key)
-                .ToDictionary(x => x.Key, x => x.GroupBy(x => x.InventoryItem).Select(x => x.Sum(y => y.QtyToDeliver)).ToArray());
-
-            foreach (var e in rows)
+            return rows.Select(e =>
             {
-                var total = balances.TryGetValue(e.Key, out decimal[] amounts) ? amounts.Where(x => x < 0m).Sum() : 0m;
-
-                output.Add(new Tuple<decimal, BusinessTemplate>(total*-1m, new CustomerQtyToInvoice() { FileID = FileID, Customer = e.Key, Referrer = referrer }));
-            }
-
-            return output.ToArray();
+                var total = balances.TryGetValue(e.Key, out decimal[] amounts) ? amounts.Where(x => x < 0m).Sum() * -1m : 0m;
+                return new Tuple<decimal, BusinessTemplate>(total, new CustomersQtyToInvoice() { Business = Business, Customer = e.Key, Referrer = referrer });
+            }).ToArray();
         }
-        */
 
         private Dictionary<Customer, CustomerBalance> getBalances = null;
         public Dictionary<Customer, CustomerBalance> GetBalances(ManagerServer.Model.Customer[] rows)

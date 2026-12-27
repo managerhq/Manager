@@ -31,9 +31,12 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.SalesOrders
     [SmallBottomButtonScreenshot(nameof(Strings.EditColumns))]
     [LinkGuide("Learn more:", typeof(NakedObjectsWithEditColumns<SalesOrder>))]
     [Header("Tracking Order Status")]
-    [Guide("To monitor whether sales orders have been invoiced, enable the *Invoice Amount* and *Invoice Status* columns in **Edit Columns**.")]
-    [Guide("If you use the **Inventory Items** tab, you can track delivery status by enabling the *Qty to Deliver* and *Delivery Status* columns.")]
-    [Guide("An order is considered closed when its *Invoice Status* shows *Invoiced* and its *Delivery Status* shows *Delivered*.")]
+    [Guide("To see which sales orders still need attention, enable the *Status* column in **Edit Columns**.")]
+    [Guide("If you use the **Inventory Items** tab, an order is *Pending* while any inventory items on it have been neither invoiced nor delivered. The *Qty Reserved* column shows how many.")]
+    [Guide("The order becomes *Completed* once every inventory item on it has been either invoiced or delivered, whichever comes first.")]
+    [Guide("Either is enough because from that point the items are tracked for the customer, not for the order. Items invoiced but not yet delivered are shown as *Qty to Deliver*, and items delivered but not yet invoiced are shown as *Qty to Invoice*, under the **Customers** and **Inventory Items** tabs.")]
+    [Guide("An order without inventory items is *Completed* once the invoices linked to it add up to the order amount.")]
+    [Guide("To compare the amount invoiced with the amount ordered, enable the *Invoice Amount* and *Invoice Status* columns.")]
     [Guide("Note that order status does not indicate whether the customer has paid. Payment tracking is handled in the **Sales Invoices** tab.")]
     [Guide("The primary purpose of tracking sales orders is to ensure that orders are accurately invoiced and fulfilled.")]
     [Header("Converting Orders to Invoices and Delivery Notes")]
@@ -44,12 +47,13 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.SalesOrders
     [Header("Inventory Management")]
     [Guide("When a sales order is created, it increases *Qty Reserved* and decreases *Qty Available* under the **Inventory Items** tab.")]
     [Guide("This reserves inventory for the order without creating a delivery obligation.")]
-    [Guide("Only when an invoice is issued does *Qty Reserved* decrease and *Qty to Deliver* increase, creating the actual delivery obligation.")]
+    [Guide("*Qty Reserved* decreases when a sales invoice or a delivery note linked to the order is issued, whichever comes first.")]
+    [Guide("An invoice increases *Qty to Deliver*, creating the actual delivery obligation. A delivery note increases *Qty to Invoice* until the goods are invoiced.")]
     [Guide("This workflow supports businesses that dispatch goods only after payment, as invoices can be issued after payment is received.")]
     [Header("Filtering and Sorting")]
     [Guide("Use **Advanced Queries** to filter, sort, and group sales orders.")]
-    [Guide("For example, you can display only sales orders with pending deliveries.")]
-    [AdvancedQuery(select: [nameof(Strings.Date), nameof(Strings.Customer), nameof(Strings.QtyToDeliver)], where: [nameof(Strings.QtyToDeliver), nameof(Strings.IsNotZero), null])]
+    [Guide("For example, you can display only sales orders with items that are neither invoiced nor delivered yet.")]
+    [AdvancedQuery(select: [nameof(Strings.Date), nameof(Strings.Customer), nameof(Strings.QtyReserved)], where: [nameof(Strings.QtyReserved), nameof(Strings.IsNotZero), null])]
     [LinkGuide("Learn more:", typeof(NakedObjectsWithAdvancedQueries))]
     [Header("Managing Sales Orders")]
     [Guide("Sales orders can be edited at any time, even after partial invoicing or delivery.")]
@@ -112,20 +116,32 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.SalesOrders
             return rows.Select(x => x.Description).ToArray();
         }
 
+        private Dictionary<Guid, SalesOrderQty[]> quantities = null;
+        private Dictionary<Guid, SalesOrderQty[]> Quantities(SalesOrder[] rows)
+        {
+            if (quantities == null)
+            {
+                var database = ApplicationData.Businesses.Get(Business);
+                quantities = GetSalesOrderQuantities(database, salesOrders: rows.Select(x => x.Key).ToArray())
+                    .GroupBy(x => x.SalesOrder.Key)
+                    .ToDictionary(x => x.Key, x => x.ToArray());
+            }
+            return quantities;
+        }
+
         [Right, Sum]
         [Guid("9788c257-1485-4d93-bda2-29eed6290295")]
-        [Guide("The *Qty to Deliver* column shows the quantity of items that have been ordered but not yet delivered or invoiced.")]
+        [Guide("The *Qty Reserved* column shows the quantity of inventory items that have been ordered but neither invoiced nor delivered yet.")]
+        [Guide("*Qty Reserved* is decreased by either a *sales invoice* or a *delivery note* linked to the order, whichever comes first.")]
+        [Guide("Once ordered items have been invoiced, they have been sold from the accounting point of view and you owe the delivery regardless of any order. They are tracked as *Qty to Deliver*.")]
+        [Guide("Similarly, once ordered items have been delivered, the customer owes you an invoice regardless of any order. They are tracked as *Qty to Invoice*.")]
         public Tuple<decimal, BusinessTemplate>[] GetQtyReserved(SalesOrder[] rows)
         {
             var referrer = this.ToUrl();
-            var database = ApplicationData.Businesses.Get(Business);
-
-            var balances = GetSalesOrderQuantities(database, salesOrders: rows.Select(x => x.Key).ToArray())
-                .GroupBy(x => x.SalesOrder.Key)
-                .ToDictionary(x => x.Key, x => x.Sum(y => y.QtyReserved));
+            var quantities = Quantities(rows);
 
             return rows.Select(x => new Tuple<decimal, BusinessTemplate>(
-                balances.TryGetValue(x.Key, out decimal value) ? value : 0,
+                quantities.TryGetValue(x.Key, out SalesOrderQty[] items) ? items.Sum(y => y.QtyReserved) : 0,
                 new SalesOrderQtyReserved() { Business = Business, SalesOrder = x.Key, Referrer = referrer }
             )).ToArray();
         }
@@ -208,11 +224,30 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.SalesOrders
 
         [Center]
         [Guid("516f8260-113e-496d-bd33-701781448897")]
-        [Guide("The *Delivery Status* column shows whether ordered items have been delivered.")]
-        [Guide("Status is *Delivered* when all items have been delivered, or *Pending* when items remain to be delivered.")]
-        public DeliveryStatus[] GetDeliveryStatus(SalesOrder[] rows)
+        [Guide("The *Status* column shows whether the order still needs attention.")]
+        [Guide("Status is *Pending* while any inventory items on the order have been neither invoiced nor delivered, and *Completed* once every inventory item has been either invoiced or delivered.")]
+        [Guide("An order without inventory items is *Completed* once the invoices linked to it add up to the order amount.")]
+        [Guide("A cancelled order shows *Cancelled*.")]
+        public OrderStatus[] GetStatus(SalesOrder[] rows)
         {
-            return GetQtyReserved(rows).Select(x => x.Item1 != 0m ? DeliveryStatus.Pending : DeliveryStatus.Delivered).ToArray();
+            var quantities = Quantities(rows);
+            var invoiced = GetInvoiced(rows);
+
+            return rows.Select(x =>
+            {
+                if (x.Cancelled) return OrderStatus.Cancelled;
+
+                if (quantities.TryGetValue(x.Key, out SalesOrderQty[] items) && items.Any(y => y.QtyOrdered != 0m))
+                {
+                    // Once an item is either invoiced or delivered, it is tracked as Qty to Deliver or Qty to Invoice on the customer.
+                    return items.Any(y => y.QtyReserved != 0m) ? OrderStatus.Pending : OrderStatus.Complete;
+                }
+
+                // No inventory items on the order, so there are no quantities to follow. Fall back on invoiced amounts.
+                var invoiceStatus = invoiced[x].InvoiceStatus;
+                if (invoiceStatus == InvoiceStatus.Uninvoiced || invoiceStatus == InvoiceStatus.PartiallyInvoiced) return OrderStatus.Pending;
+                return OrderStatus.Complete;
+            }).ToArray();
         }
 
         public sealed class Invoice
@@ -221,11 +256,11 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.SalesOrders
             public InvoiceStatus InvoiceStatus;
         }
 
-        public enum DeliveryStatus
+        public enum OrderStatus
         {
-            NotApplicable,
-            [Success] Delivered,
-            [Danger] Pending
+            [Danger] Pending,
+            [Success] Complete,
+            Cancelled
         }
 
         public enum InvoiceStatus

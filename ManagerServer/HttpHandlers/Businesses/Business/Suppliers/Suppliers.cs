@@ -183,40 +183,66 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.Suppliers
             return rows.Select(x => totals.TryGetValue(x.Key, out int value) ? new Tuple<int, BusinessTemplate>(value, new GoodsReceipts.GoodsReceipts() { Business = Business, Supplier = x.Key, Referrer = referrer }) : null).ToArray();
         }
 
+        private Dictionary<Guid, decimal[]> qtyToReceiveBalances = null;
+        private Dictionary<Guid, decimal[]> QtyToReceiveBalances(ManagerServer.Model.Supplier[] rows)
+        {
+            if (qtyToReceiveBalances == null)
+            {
+                var database = ApplicationData.Businesses.Get(Business);
+                var suppliers = new HashSet<Guid>(rows.Select(x => x.Key));
+
+                var transactions = new List<ManagerServer.Query.GeneralLedger.GeneralLedgerTransaction>();
+                transactions.AddRange(database.OfType<PurchaseInvoice>().Where(x => x.Supplier.HasValue && suppliers.Contains(x.Supplier.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
+                transactions.AddRange(database.OfType<GoodsReceipt>().Where(x => x.Supplier.HasValue && suppliers.Contains(x.Supplier.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
+                transactions.AddRange(database.OfType<DebitNote>().Where(x => x.Supplier.HasValue && suppliers.Contains(x.Supplier.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
+                transactions.AddRange(database.OfType<InventoryItemStartingBalance>().SelectMany(x => x.GetGeneralLedgerTransactions(database)));
+
+                // One balance per inventory item. Positive: invoiced but not received. Negative: received but not invoiced.
+                qtyToReceiveBalances = transactions
+                    .Where(x => x.GeneralLedgerAccount.IsInventoryOnHand)
+                    .Where(x => x.InventoryItem != null)
+                    .Where(x => x.Supplier != null)
+                    .GroupBy(x => x.Supplier.Key)
+                    .ToDictionary(x => x.Key, x => x.GroupBy(x => x.InventoryItem).Select(x => x.Sum(y => y.QtyToReceive)).ToArray());
+            }
+            return qtyToReceiveBalances;
+        }
+
         [Right]
         [Guid("2e6004f6-d5be-48b3-9770-3850c51c9b15")]
-        [Guide("The `Qty to Receive` column displays the total quantity of items you've ordered but haven't received yet.")]
+        [Guide("The `Qty to Receive` column displays the total quantity of items this supplier has invoiced but you haven't received yet.")]
         [Guide("This helps you track pending deliveries and manage your inventory planning.")]
-        [Guide("Click the number to see a detailed breakdown by purchase order and inventory item.")]
+        [Guide("Items received but not yet invoiced do not reduce this figure. They are shown in the `Qty Awaiting Invoice` column.")]
+        [Guide("Click the number to see a detailed breakdown by inventory item.")]
         [LinkGuide("For more information, see:", typeof(SuppliersQtyToReceive))]
         public Tuple<decimal, BusinessTemplate>[] GetQtyToReceive(ManagerServer.Model.Supplier[] rows)
         {
             var referrer = this.ToUrl();
-            var output = new List<Tuple<decimal, BusinessTemplate>>();
-            var database = ApplicationData.Businesses.Get(Business);
-            var suppliers = new HashSet<Guid>(rows.Select(x => x.Key));
+            var balances = QtyToReceiveBalances(rows);
 
-            var transactions = new List<ManagerServer.Query.GeneralLedger.GeneralLedgerTransaction>();
-            transactions.AddRange(database.OfType<PurchaseInvoice>().Where(x => x.Supplier.HasValue && suppliers.Contains(x.Supplier.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
-            transactions.AddRange(database.OfType<GoodsReceipt>().Where(x => x.Supplier.HasValue && suppliers.Contains(x.Supplier.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
-            transactions.AddRange(database.OfType<DebitNote>().Where(x => x.Supplier.HasValue && suppliers.Contains(x.Supplier.Value)).SelectMany(x => x.GetGeneralLedgerTransactions(database)));
-            transactions.AddRange(database.OfType<InventoryItemStartingBalance>().SelectMany(x => x.GetGeneralLedgerTransactions(database)));
-
-            var balances = transactions
-                .Where(x => x.GeneralLedgerAccount.IsInventoryOnHand)
-                .Where(x => x.InventoryItem != null)
-                .Where(x => x.Supplier != null)
-                .GroupBy(x => x.Supplier.Key)
-                .ToDictionary(x => x.Key, x => x.GroupBy(x => x.InventoryItem).Select(x => x.Sum(y => y.QtyToReceive)).ToArray());
-
-            foreach (var e in rows)
+            return rows.Select(e =>
             {
                 var total = balances.TryGetValue(e.Key, out decimal[] amounts) ? amounts.Where(x => x > 0m).Sum() : 0m;
+                return new Tuple<decimal, BusinessTemplate>(total, new SuppliersQtyToReceive() { Business = Business, Supplier = e.Key, Referrer = referrer });
+            }).ToArray();
+        }
 
-                output.Add(new Tuple<decimal, BusinessTemplate>(total, new SuppliersQtyToReceive() { Business = Business, Supplier = e.Key, Referrer = referrer }));
-            }
+        [Right]
+        [Guid("171397a4-aefd-4f3b-81ea-1b8f243bc8bd")]
+        [Guide("The `Qty Awaiting Invoice` column displays the total quantity of items you have received from this supplier but the supplier has not invoiced yet.")]
+        [Guide("This helps you make sure that a purchase invoice is eventually entered for everything you have received.")]
+        [Guide("Click the number to see a detailed breakdown by inventory item.")]
+        [LinkGuide("For more information, see:", typeof(SuppliersQtyAwaitingInvoice))]
+        public Tuple<decimal, BusinessTemplate>[] GetQtyAwaitingInvoice(ManagerServer.Model.Supplier[] rows)
+        {
+            var referrer = this.ToUrl();
+            var balances = QtyToReceiveBalances(rows);
 
-            return output.ToArray();
+            return rows.Select(e =>
+            {
+                var total = balances.TryGetValue(e.Key, out decimal[] amounts) ? amounts.Where(x => x < 0m).Sum() * -1m : 0m;
+                return new Tuple<decimal, BusinessTemplate>(total, new SuppliersQtyAwaitingInvoice() { Business = Business, Supplier = e.Key, Referrer = referrer });
+            }).ToArray();
         }
 
         private Dictionary<Supplier, SupplierBalance> getBalance;

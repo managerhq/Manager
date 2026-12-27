@@ -27,14 +27,17 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.PurchaseOrders
     [Guide("The Purchase Orders screen shows a list of all purchase orders. If you wish to view individual lines across all purchase orders, click the **Purchase Orders - Lines** button in the bottom-right corner.")]
     [SmallBottomButtonScreenshot(name: "PurchaseOrders-Lines")]
     [LinkGuide("For more information, see:", typeof(PurchaseOrderLines))]
-    [Header("Tracking Invoice and Delivery Status")]
-    [Guide("To monitor if your purchase orders are accurately invoiced by suppliers, go to **Edit Columns** and turn on the *Invoice Amount* and *Invoice Status* columns.")]
-    [Guide("If you're utilizing the **Inventory Items** tab and purchasing inventory items, you have the option to monitor the delivery status for each order. To do so, click the **Edit Columns** button and activate the *Qty to Receive* and *Delivery Status* columns.")]
+    [Header("Tracking Order Status")]
+    [Guide("To see which purchase orders still need attention, go to **Edit Columns** and turn on the *Status* column.")]
+    [Guide("If you're utilizing the **Inventory Items** tab and purchasing inventory items, an order is *Pending* while any inventory items on it have been neither invoiced nor received. The *Qty On Order* column shows how many.")]
+    [Guide("The order becomes *Completed* once every inventory item on it has been either invoiced or received, whichever comes first. Either is enough because from that point the items are tracked for the supplier, not for the order. Items invoiced but not yet received are shown as *Qty to Receive*, and items received but not yet invoiced are shown as *Qty Awaiting Invoice*, under the **Suppliers** and **Inventory Items** tabs.")]
+    [Guide("An order without inventory items is *Completed* once the invoices linked to it add up to the order amount.")]
+    [Guide("To monitor if your purchase orders are accurately invoiced by suppliers, turn on the *Invoice Amount* and *Invoice Status* columns.")]
     [Guide("It's important to note that the payment status to the supplier is not tracked within the order itself. This information can be found under the **Purchase Invoices** tab. The main goal of tracking purchase orders is to ensure that individual orders are accurately invoiced or fulfilled.")]
     [Header("Using Advanced Queries")]
     [Guide("Utilize **Advanced Queries** to organize, filter, and categorize purchase orders on the Purchase Orders screen.")]
-    [Guide("For example, you can display only those purchase orders for which you are still awaiting delivery from the supplier.")]
-    [AdvancedQuery(select: new[] { nameof(Strings.Date), nameof(Strings.Supplier), nameof(Strings.QtyToReceive) }, where: [nameof(Strings.QtyToReceive), nameof(Strings.IsNotZero), null])]
+    [Guide("For example, you can display only those purchase orders with items that have been neither invoiced nor received yet.")]
+    [AdvancedQuery(select: new[] { nameof(Strings.Date), nameof(Strings.Supplier), nameof(Strings.QtyOnOrder) }, where: [nameof(Strings.QtyOnOrder), nameof(Strings.IsNotZero), null])]
     [LinkGuide("For more information, see:", typeof(NakedObjectsWithAdvancedQueries))]
     internal sealed class PurchaseOrders : NakedObjectsWithAutomaticRows<PurchaseOrder>
     {
@@ -109,29 +112,58 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.PurchaseOrders
         [Guide("It's important to note that *Qty On Order* can be decreased by either a *purchase invoice* or a *goods receipt*. That is, either by the supplier sending an invoice or by shipping the goods.")]
         [Guide("In other words, *Qty On Order* tracks quantity of inventory items that have been ordered but haven't been received or invoiced yet.")]
         [Guide("Once inventory items on order have been invoiced, they have been purchased from the accounting point of view and the supplier owes the shipment regardless of any order.")]
-        [Guide("Similarly, once inventory items on order have been received, from the accounting point of view you have a negative quantity balance with the supplier, which means the supplier will send the invoice regardless of the order. This is common when customers can make many small orders which the supplier ships continuously but invoices at specific intervals in bulk.")]
+        [Guide("Similarly, once inventory items on order have been received, they are tracked as *Qty Awaiting Invoice* for the supplier, which means the supplier will send the invoice regardless of the order. This is common when customers can make many small orders which the supplier ships continuously but invoices at specific intervals in bulk.")]
         [Guide("If you want to track quantities received and invoiced on purchase order column, then use **Edit Columns** button to disable *Qty On Order* column.")]
         public Tuple<decimal, BusinessTemplate>[] GetQtyOnOrder(PurchaseOrder[] rows)
         {
             var referrer = this.ToUrl();
-            var database = ApplicationData.Businesses.Get(Business);
-
-            var balances = GetPurchaseOrderQuantities(database, purchaseOrders: rows.Select(x => x.Key).ToArray())
-                .GroupBy(x => x.PurchaseOrder.Key)
-                .ToDictionary(x => x.Key, x => x.Sum(y => y.QtyOnOrder));
+            var quantities = Quantities(rows);
 
             return rows.Select(x => new Tuple<decimal, BusinessTemplate>(
-                balances.TryGetValue(x.Key, out decimal value) ? value : 0,
+                quantities.TryGetValue(x.Key, out PurchaseOrderQty[] items) ? items.Sum(y => y.QtyOnOrder) : 0,
                 new PurchaseOrderQtyOnOrder() { Business = Business, PurchaseOrder = x.Key, Referrer = referrer }
             )).ToArray();
         }
 
+        private Dictionary<Guid, PurchaseOrderQty[]> quantities = null;
+        private Dictionary<Guid, PurchaseOrderQty[]> Quantities(PurchaseOrder[] rows)
+        {
+            if (quantities == null)
+            {
+                var database = ApplicationData.Businesses.Get(Business);
+                quantities = GetPurchaseOrderQuantities(database, purchaseOrders: rows.Select(x => x.Key).ToArray())
+                    .GroupBy(x => x.PurchaseOrder.Key)
+                    .ToDictionary(x => x.Key, x => x.ToArray());
+            }
+            return quantities;
+        }
+
         [Center]
         [Guid("9f10d2da-a65f-4690-b5b4-d2e955cfb3d6")]
-        [Guide("The *Delivery Status* column shows whether the ordered items have been fully delivered. It displays *Delivered* when all items have been received, and *Pending* when items are still awaiting delivery.")]
-        public DeliveryStatus[] GetDeliveryStatus(PurchaseOrder[] rows)
+        [Guide("The *Status* column shows whether the order still needs attention.")]
+        [Guide("Status is *Pending* while any inventory items on the order have been neither invoiced nor received, and *Completed* once every inventory item has been either invoiced or received.")]
+        [Guide("An order without inventory items is *Completed* once the invoices linked to it add up to the order amount.")]
+        [Guide("A cancelled order shows *Cancelled*.")]
+        public OrderStatus[] GetStatus(PurchaseOrder[] rows)
         {
-            return GetQtyOnOrder(rows).Select(x => x.Item1 != 0m ? DeliveryStatus.Pending : DeliveryStatus.Delivered).ToArray();
+            var quantities = Quantities(rows);
+            var invoiced = GetInvoiced(rows);
+
+            return rows.Select(x =>
+            {
+                if (x.Cancelled) return OrderStatus.Cancelled;
+
+                if (quantities.TryGetValue(x.Key, out PurchaseOrderQty[] items) && items.Any(y => y.QtyOrdered != 0m))
+                {
+                    // Once an item is either invoiced or received, it is tracked as Qty to Receive or Qty Awaiting Invoice on the supplier.
+                    return items.Any(y => y.QtyOnOrder != 0m) ? OrderStatus.Pending : OrderStatus.Complete;
+                }
+
+                // No inventory items on the order, so there are no quantities to follow. Fall back on invoiced amounts.
+                var invoiceStatus = invoiced[x].InvoiceStatus;
+                if (invoiceStatus == InvoiceStatus.Uninvoiced || invoiceStatus == InvoiceStatus.PartiallyInvoiced) return OrderStatus.Pending;
+                return OrderStatus.Complete;
+            }).ToArray();
         }
 
         private Dictionary<PurchaseOrder, Invoice> getInvoiced = null;
@@ -209,11 +241,11 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.PurchaseOrders
             [Danger] Uninvoiced
         }
 
-        public enum DeliveryStatus
+        public enum OrderStatus
         {
-            NotApplicable,
-            [Success] Delivered,
-            [Danger] Pending
+            [Danger] Pending,
+            [Success] Complete,
+            Cancelled
         }
 
         protected override void OnFooterEndSection(Context context)

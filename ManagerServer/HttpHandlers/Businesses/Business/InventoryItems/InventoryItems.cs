@@ -29,7 +29,7 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.InventoryItems
     [Guide("Utilize the **Advanced Queries** feature to organize inventory items by filtering, sorting, and grouping them within the **Inventory Items** screen.")]
     [Guide("For instance, if you want to display a list of inventory items that shows only the *Qty on Hand*, your advanced query might look like this:")]
     [AdvancedQuery(select: new[] { nameof(Strings.ItemCode), nameof(Strings.ItemName), nameof(Strings.QtyOnHand) }, where: new[] { nameof(Strings.QtyOnHand), nameof(Strings.IsNotEmpty), null })]
-    [Guide("You can swap *Qty on Hand* for *Qty to Deliver* to see a list of inventory items that are awaiting delivery to customers. Alternatively, use *Qty to Receive* for items still to be received from suppliers, or *Qty to Order* to identify inventory items that need to be ordered from suppliers to restock.")]
+    [Guide("You can swap *Qty on Hand* for *Qty to Deliver* to see a list of inventory items that are awaiting delivery to customers, or for *Qty to Invoice* to see items delivered to customers but not yet invoiced. Alternatively, use *Qty to Receive* for items still to be received from suppliers, *Qty Awaiting Invoice* for items received but not yet invoiced by suppliers, or *Qty to Order* to identify inventory items that need to be ordered from suppliers to restock.")]
     internal sealed class InventoryItems : NakedObjectsWithAutomaticRows<InventoryItem>
     {
         protected override void OnAfterHeader(Context context)
@@ -134,21 +134,11 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.InventoryItems
         }
 
         
-        private Dictionary<InventoryItem, Tuple<decimal, BusinessTemplate>> getQtyToDeliver = null;
-        [Right, Sum]
-        [Guid("d7217fa0-9789-446c-89d1-7318931bc729"), Name(nameof(Strings.QtyToDeliver))]
-        [Guide("Tracks inventory items that have been sold but not yet delivered to customers.")]
-        [Guide("Transactions that increase *Qty to Deliver*:")]
-        [Guide("- *Sales Invoices*")]
-        [Guide("Transactions that decrease *Qty to Deliver*:")]
-        [Guide("- *Delivery Notes*")]
-        [Guide("- *Credit Notes*")]
-        public Tuple<decimal, BusinessTemplate>[] GetQtyToDeliver(ManagerServer.Model.InventoryItem[] rows)
+        private Dictionary<Guid, decimal[]> qtyToDeliverBalances = null;
+        private Dictionary<Guid, decimal[]> QtyToDeliverBalances(ManagerServer.Model.InventoryItem[] rows)
         {
-            if (getQtyToDeliver == null)
+            if (qtyToDeliverBalances == null)
             {
-                var referrer = this.ToUrl();
-                var output = new Dictionary<InventoryItem, Tuple<decimal, BusinessTemplate>>();
                 var database = ApplicationData.Businesses.Get(Business);
                 var inventoryItems = new HashSet<Guid>(rows.Select(x => x.Key));
 
@@ -158,39 +148,71 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.InventoryItems
                 inventoryTransactions.AddRange(database.OfType<CreditNote>());
                 inventoryTransactions.AddRange(database.OfType<InventoryItemStartingBalance>());
 
-                var inventoryQuantities = inventoryTransactions
+                // One balance per customer. Positive: invoiced but not delivered. Negative: delivered but not invoiced.
+                qtyToDeliverBalances = inventoryTransactions
                     .SelectMany(x => x.GetGeneralLedgerTransactions(database))
                     .Where(x => x.GeneralLedgerAccount.IsInventoryOnHand)
                     .Where(x => x.InventoryItem != null && x.Customer != null && inventoryItems.Contains(x.InventoryItem.Key))
-                    .GroupBy(x => x.InventoryItem)
-                    .ToDictionary(x => x.Key.Key, x => x.Sum(y => y.QtyToDeliver));                
+                    .GroupBy(x => x.InventoryItem.Key)
+                    .ToDictionary(x => x.Key, x => x.GroupBy(y => y.Customer).Select(y => y.Sum(z => z.QtyToDeliver)).ToArray());
+            }
+            return qtyToDeliverBalances;
+        }
 
-                foreach (var e in rows)
-                {
-                    var total = inventoryQuantities.TryGetValue(e.Key, out decimal value) ? value : 0m;
+        private Dictionary<InventoryItem, Tuple<decimal, BusinessTemplate>> getQtyToDeliver = null;
+        [Right, Sum]
+        [Guid("d7217fa0-9789-446c-89d1-7318931bc729"), Name(nameof(Strings.QtyToDeliver))]
+        [Guide("Tracks inventory items that have been invoiced to customers but not yet delivered.")]
+        [Guide("Transactions that increase *Qty to Deliver*:")]
+        [Guide("- *Sales Invoices*")]
+        [Guide("Transactions that decrease *Qty to Deliver*:")]
+        [Guide("- *Delivery Notes*")]
+        [Guide("- *Credit Notes*")]
+        [Guide("The figure is worked out for each customer separately. Items delivered to one customer but not yet invoiced do not reduce what is still to be delivered to another customer. They are shown in the *Qty to Invoice* column.")]
+        public Tuple<decimal, BusinessTemplate>[] GetQtyToDeliver(ManagerServer.Model.InventoryItem[] rows)
+        {
+            if (getQtyToDeliver == null)
+            {
+                var referrer = this.ToUrl();
+                var balances = QtyToDeliverBalances(rows);
 
-                    output.Add(e, new Tuple<decimal, BusinessTemplate>(total.TrimTrailingZeroes(), new InventoryItemQtyToDeliver() { Business = Business, InventoryItem = e.Key, Referrer = referrer }));
-                }
-                getQtyToDeliver = output;
+                getQtyToDeliver = rows.ToDictionary(x => x, x => new Tuple<decimal, BusinessTemplate>(
+                    (balances.TryGetValue(x.Key, out decimal[] amounts) ? amounts.Where(y => y > 0m).Sum() : 0m).TrimTrailingZeroes(),
+                    new InventoryItemQtyToDeliver() { Business = Business, InventoryItem = x.Key, Referrer = referrer }
+                ));
             }
             return rows.Select(x => getQtyToDeliver[x]).ToArray();
         }
-        
-        private Dictionary<InventoryItem, Tuple<decimal, BusinessTemplate>> getQtyToReceive = null;
+
+        private Dictionary<InventoryItem, Tuple<decimal, BusinessTemplate>> getQtyToInvoice = null;
         [Right, Sum]
-        [Guid("8c1bf2b0-b8b0-47bb-b9c4-690728458d6f"), Name(nameof(Strings.QtyToReceive))]
-        [Guide("Tracks inventory items that have been purchased but not yet received from suppliers.")]
-        [Guide("Transactions that increase *Qty to Receive*:")]
-        [Guide("- *Purchase Invoices*")]
-        [Guide("Transactions that decrease *Qty to Receive*:")]
-        [Guide("- *Goods Receipts*")]
-        [Guide("- *Debit Notes*")]
-        public Tuple<decimal, BusinessTemplate>[] GetQtyToReceive(ManagerServer.Model.InventoryItem[] rows)
+        [Guid("fc7a527e-7859-4989-815f-b20f6d61be08"), Name(nameof(Strings.QtyToInvoice))]
+        [Guide("Tracks inventory items that have been delivered to customers but not yet invoiced.")]
+        [Guide("Transactions that increase *Qty to Invoice*:")]
+        [Guide("- *Delivery Notes*")]
+        [Guide("Transactions that decrease *Qty to Invoice*:")]
+        [Guide("- *Sales Invoices*")]
+        [Guide("These items have left *Qty on Hand* but are still included in *Qty Owned* until they are invoiced.")]
+        public Tuple<decimal, BusinessTemplate>[] GetQtyToInvoice(ManagerServer.Model.InventoryItem[] rows)
         {
-            if (getQtyToReceive == null)
+            if (getQtyToInvoice == null)
             {
                 var referrer = this.ToUrl();
-                var output = new Dictionary<InventoryItem, Tuple<decimal, BusinessTemplate>>();
+                var balances = QtyToDeliverBalances(rows);
+
+                getQtyToInvoice = rows.ToDictionary(x => x, x => new Tuple<decimal, BusinessTemplate>(
+                    (balances.TryGetValue(x.Key, out decimal[] amounts) ? amounts.Where(y => y < 0m).Sum() * -1m : 0m).TrimTrailingZeroes(),
+                    new InventoryItemQtyToInvoice() { Business = Business, InventoryItem = x.Key, Referrer = referrer }
+                ));
+            }
+            return rows.Select(x => getQtyToInvoice[x]).ToArray();
+        }
+        
+        private Dictionary<Guid, decimal[]> qtyToReceiveBalances = null;
+        private Dictionary<Guid, decimal[]> QtyToReceiveBalances(ManagerServer.Model.InventoryItem[] rows)
+        {
+            if (qtyToReceiveBalances == null)
+            {
                 var database = ApplicationData.Businesses.Get(Business);
                 var inventoryItems = new HashSet<Guid>(rows.Select(x => x.Key));
 
@@ -200,21 +222,64 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.InventoryItems
                 inventoryTransactions.AddRange(database.OfType<DebitNote>());
                 inventoryTransactions.AddRange(database.OfType<InventoryItemStartingBalance>());
 
-                var inventoryQuantities = inventoryTransactions
+                // One balance per supplier. Positive: invoiced but not received. Negative: received but not invoiced.
+                qtyToReceiveBalances = inventoryTransactions
                     .SelectMany(x => x.GetGeneralLedgerTransactions(database))
                     .Where(x => x.GeneralLedgerAccount.IsInventoryOnHand)
                     .Where(x => x.InventoryItem != null && x.Supplier != null && inventoryItems.Contains(x.InventoryItem.Key))
-                    .GroupBy(x => x.InventoryItem)
-                    .ToDictionary(x => x.Key.Key, x => x.Sum(y => y.QtyToReceive));                
+                    .GroupBy(x => x.InventoryItem.Key)
+                    .ToDictionary(x => x.Key, x => x.GroupBy(y => y.Supplier).Select(y => y.Sum(z => z.QtyToReceive)).ToArray());
+            }
+            return qtyToReceiveBalances;
+        }
 
-                foreach (var e in rows)
-                {
-                    var total = inventoryQuantities.TryGetValue(e.Key, out decimal value) ? value : 0m;
-                    output.Add(e, new Tuple<decimal, BusinessTemplate>(total.TrimTrailingZeroes(), new InventoryItemQtyToReceive() { Business = Business, InventoryItem = e.Key, Referrer = referrer }));
-                }
-                getQtyToReceive = output;
+        private Dictionary<InventoryItem, Tuple<decimal, BusinessTemplate>> getQtyToReceive = null;
+        [Right, Sum]
+        [Guid("8c1bf2b0-b8b0-47bb-b9c4-690728458d6f"), Name(nameof(Strings.QtyToReceive))]
+        [Guide("Tracks inventory items that have been invoiced by suppliers but not yet received.")]
+        [Guide("Transactions that increase *Qty to Receive*:")]
+        [Guide("- *Purchase Invoices*")]
+        [Guide("Transactions that decrease *Qty to Receive*:")]
+        [Guide("- *Goods Receipts*")]
+        [Guide("- *Debit Notes*")]
+        [Guide("The figure is worked out for each supplier separately. Items received from one supplier but not yet invoiced do not reduce what is still to be received from another supplier. They are shown in the *Qty Awaiting Invoice* column.")]
+        public Tuple<decimal, BusinessTemplate>[] GetQtyToReceive(ManagerServer.Model.InventoryItem[] rows)
+        {
+            if (getQtyToReceive == null)
+            {
+                var referrer = this.ToUrl();
+                var balances = QtyToReceiveBalances(rows);
+
+                getQtyToReceive = rows.ToDictionary(x => x, x => new Tuple<decimal, BusinessTemplate>(
+                    (balances.TryGetValue(x.Key, out decimal[] amounts) ? amounts.Where(y => y > 0m).Sum() : 0m).TrimTrailingZeroes(),
+                    new InventoryItemQtyToReceive() { Business = Business, InventoryItem = x.Key, Referrer = referrer }
+                ));
             }
             return rows.Select(x => getQtyToReceive[x]).ToArray();
+        }
+
+        private Dictionary<InventoryItem, Tuple<decimal, BusinessTemplate>> getQtyAwaitingInvoice = null;
+        [Right, Sum]
+        [Guid("77dcd9a3-147d-4435-9f1b-2ad30825bcdd"), Name(nameof(Strings.QtyAwaitingInvoice))]
+        [Guide("Tracks inventory items that have been received from suppliers but not yet invoiced by them.")]
+        [Guide("Transactions that increase *Qty Awaiting Invoice*:")]
+        [Guide("- *Goods Receipts*")]
+        [Guide("Transactions that decrease *Qty Awaiting Invoice*:")]
+        [Guide("- *Purchase Invoices*")]
+        [Guide("These items are included in *Qty on Hand* but not in *Qty Owned* until the purchase invoice is entered.")]
+        public Tuple<decimal, BusinessTemplate>[] GetQtyAwaitingInvoice(ManagerServer.Model.InventoryItem[] rows)
+        {
+            if (getQtyAwaitingInvoice == null)
+            {
+                var referrer = this.ToUrl();
+                var balances = QtyToReceiveBalances(rows);
+
+                getQtyAwaitingInvoice = rows.ToDictionary(x => x, x => new Tuple<decimal, BusinessTemplate>(
+                    (balances.TryGetValue(x.Key, out decimal[] amounts) ? amounts.Where(y => y < 0m).Sum() * -1m : 0m).TrimTrailingZeroes(),
+                    new InventoryItemQtyAwaitingInvoice() { Business = Business, InventoryItem = x.Key, Referrer = referrer }
+                ));
+            }
+            return rows.Select(x => getQtyAwaitingInvoice[x]).ToArray();
         }
 
         private Dictionary<InventoryItem, Tuple<decimal, BusinessTemplate>> getQtyOnHand = null;
@@ -294,11 +359,13 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.InventoryItems
         private Dictionary<InventoryItem, Tuple<decimal, BusinessTemplate>> getQtyReserved = null;
         [Right, Sum]
         [Guid("d6855f33-31b7-452e-9386-0834ea7995fe")]
-        [Guide("Tracks inventory items that have been reserved for sales orders but not yet delivered.")]
+        [Guide("Tracks inventory items that have been reserved for sales orders but neither invoiced nor delivered yet.")]
         [Guide("Transactions that increase *Qty Reserved*:")]
         [Guide("- *Sales Orders*")]
         [Guide("Transactions that decrease *Qty Reserved*:")]
+        [Guide("- *Sales Invoices* linked to *Sales Orders*")]
         [Guide("- *Delivery Notes* linked to *Sales Orders*")]
+        [Guide("Whichever comes first releases the reservation. From then on the items are tracked as *Qty to Deliver* or *Qty to Invoice*.")]
         public Tuple<decimal, BusinessTemplate>[] GetQtyReserved(ManagerServer.Model.InventoryItem[] rows)
         {
             if (getQtyReserved == null)
