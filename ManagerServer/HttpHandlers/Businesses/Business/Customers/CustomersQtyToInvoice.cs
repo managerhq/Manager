@@ -2,6 +2,9 @@ using System.Linq;
 using ManagerServer.Globalization;
 using ManagerServer.Model;
 using ManagerServer.Attributes;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using System.IO;
 
 namespace ManagerServer.HttpHandlers.Businesses.Business.Customers
 {
@@ -18,9 +21,15 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.Customers
     [Guide("A delivery note increases *Qty to Invoice*. A sales invoice for the same customer and inventory item decreases it.")]
     [Guide("The invoice does not have to be linked to the same sales order as the delivery note. Quantities are matched by customer and inventory item.")]
     [Guide("When more has been invoiced than delivered, the difference is shown on the *Qty to Deliver* screen instead.")]
+    [Header("Creating Sales Invoices")]
+    [Guide("When the screen shows a specific customer, you can invoice uninvoiced deliveries directly from this screen.")]
+    [Guide("Select the inventory items you want to invoice and click the **New Sales Invoice** button.")]
+    [Guide("A new sales invoice opens with the selected items and quantities already filled in. Unit prices and tax codes are taken from each inventory item.")]
+    [Guide("Review the prices before clicking **Create**. Nothing is saved until you do.")]
     [Header("Working with Multiple Customers")]
     [Guide("By default, the screen shows *Qty to Invoice* figures for a specific customer.")]
     [Guide("To view uninvoiced deliveries for all customers, click the **X** button next to the customer's name to remove the filter.")]
+    [Guide("The **New Sales Invoice** button is only available when the screen is filtered to a specific customer.")]
     [Header("Column Information")]
     [Guide("The screen contains the following columns:")]
     [Columns]
@@ -63,7 +72,51 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.Customers
 
             context.Set<Array>(list);
 
+            // Invoices need prices reviewed, so they are created one customer at a time through the form.
+            if (Customer.HasValue && list.Any()) context.Set(new BatchOperation() { Name = Strings.NewSalesInvoice });
+
             base.InnerGet4(context);
+        }
+
+        public override Tuple<string, byte[]>[] GetBatchOperation(CustomersQtyToDeliver.Item[] rows)
+        {
+            return Serialize(nameof(CustomersQtyToInvoice), rows.Select(x => x.Qty != 0m ? new Tuple<Guid, Guid, Guid?, decimal>(x.InventoryItem.Key, x.Customer.Key, x.InventoryLocation?.Key, x.Qty) : null).ToArray());
+        }
+
+        protected override async Task InnerPost()
+        {
+            var rows = await Deserialize<Tuple<Guid, Guid, Guid?, decimal>>(nameof(CustomersQtyToInvoice));
+            if (rows != null && rows.Select(x => x.Item2).Distinct().Count() == 1)
+            {
+                var database = ApplicationData.Businesses.Get(Business);
+
+                // Start from form defaults so the new invoice behaves like one created from scratch.
+                var salesInvoice = ProtoBuf.Serializer.DeepClone<SalesInvoice>(database.Single<SalesInvoice>());
+                salesInvoice.IssueDate = DateTime.Today;
+                salesInvoice.Lines = rows.Select(x =>
+                {
+                    var inventoryItem = database.SingleOrDefault<InventoryItem>(x.Item1);
+                    return new SalesInvoice.Line()
+                    {
+                        Item = x.Item1,
+                        Qty = x.Item4,
+                        SalesUnitPrice = inventoryItem != null && inventoryItem.HasDefaultSalesUnitPrice ? inventoryItem.DefaultSalesUnitPrice : 0m,
+                        TaxCode = inventoryItem != null && inventoryItem.HasDefaultTaxCode ? inventoryItem.DefaultTaxCode : null
+                    };
+                }).ToArray();
+
+                using (var ms = new MemoryStream())
+                {
+                    ProtoBuf.Serializer.Serialize(ms, salesInvoice);
+
+                    // The form sets the customer and billing address from the Customer parameter.
+                    var referrer = this.ToUrl();
+                    Response.Redirect(new SalesInvoices.SalesInvoiceForm() { Business = Business, Customer = rows[0].Item2, Data2 = ms.ToArray(), Referrer = referrer }.ToUrl());
+                    return;
+                }
+            }
+
+            await base.InnerPost();
         }
 
         [Default]

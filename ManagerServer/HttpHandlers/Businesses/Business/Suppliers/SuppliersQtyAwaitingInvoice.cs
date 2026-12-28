@@ -2,6 +2,9 @@ using System.Linq;
 using ManagerServer.Globalization;
 using ManagerServer.Model;
 using ManagerServer.Attributes;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using System.IO;
 
 namespace ManagerServer.HttpHandlers.Businesses.Business.Suppliers
 {
@@ -18,9 +21,15 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.Suppliers
     [Guide("A goods receipt increases *Qty Awaiting Invoice*. A purchase invoice from the same supplier for the same inventory item decreases it.")]
     [Guide("The invoice does not have to be linked to the same purchase order as the goods receipt. Quantities are matched by supplier and inventory item.")]
     [Guide("When more has been invoiced than received, the difference is shown on the *Qty to Receive* screen instead.")]
+    [Header("Creating Purchase Invoices")]
+    [Guide("When the screen shows a specific supplier, you can enter a purchase invoice for uninvoiced receipts directly from this screen.")]
+    [Guide("Select the inventory items the supplier has invoiced and click the **New Purchase Invoice** button.")]
+    [Guide("A new purchase invoice opens with the selected items and quantities already filled in. Unit prices and tax codes are taken from each inventory item.")]
+    [Guide("Check the prices against the supplier's invoice before clicking **Create**. Nothing is saved until you do.")]
     [Header("Working with Multiple Suppliers")]
     [Guide("By default, the screen shows *Qty Awaiting Invoice* figures for a specific supplier.")]
     [Guide("To view uninvoiced receipts for all suppliers, click the **X** button next to the supplier's name to remove the filter.")]
+    [Guide("The **New Purchase Invoice** button is only available when the screen is filtered to a specific supplier.")]
     [Header("Column Information")]
     [Guide("The screen contains the following columns:")]
     [Columns]
@@ -63,7 +72,51 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.Suppliers
 
             context.Set<Array>(list);
 
+            // Invoices need prices reviewed, so they are created one supplier at a time through the form.
+            if (Supplier.HasValue && list.Any()) context.Set(new BatchOperation() { Name = Strings.NewPurchaseInvoice });
+
             base.InnerGet4(context);
+        }
+
+        public override Tuple<string, byte[]>[] GetBatchOperation(SuppliersQtyToReceive.Item[] rows)
+        {
+            return Serialize(nameof(SuppliersQtyAwaitingInvoice), rows.Select(x => x.Qty != 0m ? new Tuple<Guid, Guid, Guid?, decimal>(x.InventoryItem.Key, x.Supplier.Key, x.InventoryLocation?.Key, x.Qty) : null).ToArray());
+        }
+
+        protected override async Task InnerPost()
+        {
+            var rows = await Deserialize<Tuple<Guid, Guid, Guid?, decimal>>(nameof(SuppliersQtyAwaitingInvoice));
+            if (rows != null && rows.Select(x => x.Item2).Distinct().Count() == 1)
+            {
+                var database = ApplicationData.Businesses.Get(Business);
+
+                // Start from form defaults so the new invoice behaves like one created from scratch.
+                var purchaseInvoice = ProtoBuf.Serializer.DeepClone<PurchaseInvoice>(database.Single<PurchaseInvoice>());
+                purchaseInvoice.IssueDate = DateTime.Today;
+                purchaseInvoice.Lines = rows.Select(x =>
+                {
+                    var inventoryItem = database.SingleOrDefault<InventoryItem>(x.Item1);
+                    return new PurchaseInvoice.Line()
+                    {
+                        Item = x.Item1,
+                        Qty = x.Item4,
+                        PurchaseUnitPrice = inventoryItem != null && inventoryItem.HasDefaultPurchaseUnitPrice ? inventoryItem.DefaultPurchaseUnitPrice : 0m,
+                        TaxCode = inventoryItem != null && inventoryItem.HasDefaultTaxCode ? inventoryItem.DefaultTaxCode : null
+                    };
+                }).ToArray();
+
+                using (var ms = new MemoryStream())
+                {
+                    ProtoBuf.Serializer.Serialize(ms, purchaseInvoice);
+
+                    // The form sets the supplier from the Supplier parameter.
+                    var referrer = this.ToUrl();
+                    Response.Redirect(new PurchaseInvoices.PurchaseInvoiceForm() { Business = Business, Supplier = rows[0].Item2, Data2 = ms.ToArray(), Referrer = referrer }.ToUrl());
+                    return;
+                }
+            }
+
+            await base.InnerPost();
         }
 
         [Default]
