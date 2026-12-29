@@ -21,7 +21,7 @@ namespace ManagerServer.HttpHandlers.Businesses.Business
                     Response.Headers["Cache-Control"] = "public, max-age=31536000";
                     Response.Headers["Date"] = DateTime.UtcNow.ToString(dateFormat, CultureInfo.InvariantCulture);
                     Response.Headers["Expires"] = DateTime.UtcNow.AddYears(1).ToString(dateFormat, CultureInfo.InvariantCulture);
-                    Response.ContentType = image2.Item2;
+                    UploadedContent.SetImageHeaders(Response, image2.Item2);
                     Response.Body.WriteAsync(image2.Item1, 0, image2.Item1.Length).GetAwaiter().GetResult();
                 }
                 return;

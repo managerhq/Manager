@@ -1,7 +1,6 @@
 ﻿using System.Threading.Tasks;
 using ManagerServer.Attributes;
 using ManagerServer.Globalization;
-using Microsoft.AspNetCore.StaticFiles;
 
 namespace ManagerServer.HttpHandlers.Businesses.Business.Attachments
 {
@@ -27,17 +26,12 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.Attachments
                 return;
             }
 
-            //string contentType = null;
-            var provider = new FileExtensionContentTypeProvider();
-            provider.TryGetContentType(attachment.Name, out string contentType);
-
             if (attachment.Sha256 != null)
             {
                 var stream = await ApplicationData.Storage.ReadAsync(attachment.Sha256);
                 if (stream != null)
                 {
-                    Response.ContentType = contentType;
-                    Response.Headers["Content-Disposition"] = "inline; filename*=UTF-8''" + Uri.EscapeDataString(attachment.Name);
+                    UploadedContent.SetAttachmentHeaders(Response, attachment.Name);
                     await stream.CopyToAsync(Response.Body);
                     return;
                 }
@@ -46,8 +40,7 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.Attachments
             var buffer = ApplicationData.Businesses.GetBlob(Business, Key);
             if (buffer != null)
             {
-                Response.ContentType = contentType;
-                Response.Headers["Content-Disposition"] = "inline; filename*=UTF-8''" + Uri.EscapeDataString(attachment.Name);
+                UploadedContent.SetAttachmentHeaders(Response, attachment.Name);
                 await Response.Body.WriteAsync(buffer, 0, buffer.Length);
                 return;
             }

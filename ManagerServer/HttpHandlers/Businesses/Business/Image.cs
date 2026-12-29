@@ -37,7 +37,7 @@ namespace ManagerServer.HttpHandlers.Businesses.Business
             }
 
             Response.Headers.CacheControl = "public, max-age=31536000, immutable";
-            Response.ContentType = blob.ContentType;
+            UploadedContent.SetImageHeaders(Response, blob.ContentType);
             await Response.BodyWriter.WriteAsync(blob.Content);
         }
 

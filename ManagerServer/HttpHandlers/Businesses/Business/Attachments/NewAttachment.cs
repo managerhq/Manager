@@ -18,6 +18,13 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.Attachments
 
         public override async Task Post()
         {
+            // The New Attachment button is gated by CanCreate on the form's namespace. Enforce the same here.
+            if (!DeletePermission.CanCreate(this, Business, Key))
+            {
+                Response.StatusCode = 403;
+                return;
+            }
+
             var mediaType = MediaTypeHeaderValue.Parse(Request.ContentType);
 
             if (mediaType.Boundary.HasValue)

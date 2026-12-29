@@ -19,7 +19,7 @@ namespace ManagerServer.HttpHandlers.Businesses.Business.Settings.BusinessDetail
             if (businessLogo == null) return Task.CompletedTask;
             if (businessLogo.Item1 == null || businessLogo.Item1.Length == 0) return Task.CompletedTask;
 
-            Response.ContentType = businessLogo.Item2;
+            UploadedContent.SetImageHeaders(Response, businessLogo.Item2);
             var dateFormat = "ddd, dd MMM yyyy HH':'mm':'ss 'GMT'";
             Response.Headers["Cache-Control"] = "public, max-age=31536000";
             Response.Headers["Date"] = DateTime.UtcNow.ToString(dateFormat, CultureInfo.InvariantCulture);

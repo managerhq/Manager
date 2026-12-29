@@ -25,6 +25,16 @@ namespace ManagerServer.HttpHandlers.Businesses.Business
             return map;
         });
 
+        // Attachments are created on an existing object, by a request that arrives without the form.
+        internal static bool CanCreate(HttpHandler handler, string business, Guid key)
+        {
+            var permissions = handler.GetCurrentUserPermissions(business);
+            if (permissions.FullAccess) return true;
+
+            var obj = ApplicationData.Instance.Businesses.Get(business)?.SingleOrDefault(key);
+            return obj != null && FormNamespaces.Value.TryGetValue(obj.GetType(), out var @namespace) && permissions.CanCreate(@namespace);
+        }
+
         internal static bool CanDelete(HttpHandler handler, string business, Guid key)
         {
             var obj = ApplicationData.Instance.Businesses.Get(business)?.SingleOrDefault(key);

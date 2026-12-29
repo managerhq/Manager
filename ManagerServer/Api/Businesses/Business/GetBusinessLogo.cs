@@ -16,7 +16,7 @@ namespace ManagerServer.Api.Businesses.Business
             if (businessLogo == null) return Results.NotFound();
             if (businessLogo.Item1 == null || businessLogo.Item1.Length == 0) return Results.NotFound();
 
-            return Results.File(businessLogo.Item1, contentType: businessLogo.Item2);
+            return HttpHandlers.UploadedContent.ImageResult(businessLogo.Item1, businessLogo.Item2);
         }
     }
 }
