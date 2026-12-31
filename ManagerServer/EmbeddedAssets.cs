@@ -2,10 +2,10 @@
 
 namespace ManagerServer
 {
-    // Translations and localizations ship inside the executable as embedded resources so that a
+    // Localizations ship inside the executable as embedded resources so that a
     // published build is a single file with nothing to copy alongside it. The manifest produced by
     // GenerateEmbeddedFilesManifest keeps their original relative paths, which is what allows a
-    // directory to still be listed — language discovery depends on that.
+    // directory to still be listed — locale discovery depends on that.
     internal static class EmbeddedAssets
     {
         private static readonly IFileProvider provider = Create();

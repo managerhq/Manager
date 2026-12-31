@@ -155,9 +155,9 @@ dotnet publish ManagerServer.csproj --configuration Release --runtime win-x64 --
 
 Releases are published for `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` and `osx-arm64`.
 
-`Assets/Translations/` holds one file per language, named by language code (`Assets/Translations/de.json`), each with that language's display names and its translated strings. `Assets/Localizations/` follows the same shape with one file per locale (`Assets/Localizations/en-AU.json`), holding that country's pre-defined tax codes, report transformations and custom fields. The build embeds both directories into the executable and discovers their contents from the embedded listing, so adding a language or a locale means adding a file and rebuilding.
+`Assets/Localizations/` holds one file per locale, named by locale code (`Assets/Localizations/en-AU.json`), with that country's pre-defined tax codes, report transformations and custom fields. `wwwroot/translations/` holds one file per language (`wwwroot/translations/de.json`), each with that language's display names and its translated strings. The build embeds both directories into the executable and discovers their contents from the embedded listing. Like everything else in `wwwroot`, the translation files are also served as static files (`/translations/de.json`).
 
-`Assets/Translations/` and `Assets/Extensions.json` are committed, so a normal build does not touch the network.
+Translations are not committed. The release workflow downloads the current set from https://translations.manager.io/translations.zip before it builds, so a build from a plain checkout runs in English only. To build with translations locally, extract that archive into `ManagerServer/wwwroot/translations/` (the directory is git-ignored).
 
 ---
 

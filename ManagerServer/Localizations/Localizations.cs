@@ -27,7 +27,7 @@ namespace ManagerServer.Localizations
                 var jsonSettings = new JsonSerializerSettings();
                 jsonSettings.ContractResolver = new CustomContractResolver();
 
-                // One file per locale, named by locale code, mirroring Assets/Translations.
+                // One file per locale, named by locale code, mirroring wwwroot/translations.
                 foreach (var file in EmbeddedAssets.GetDirectory("Localizations"))
                 {
                     if (file.IsDirectory) continue;

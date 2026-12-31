@@ -10,6 +10,10 @@ namespace ManagerServer.Globalization
 {
     public static class Languages
     {
+        // Translations live in wwwroot/translations, embedded with the rest of wwwroot. A build without
+        // them finds an empty directory and offers English only.
+        private static readonly IFileProvider files = new ManifestEmbeddedFileProvider(typeof(Languages).Assembly, "wwwroot");
+
         private static LanguageWithCode[] languages;
 
         public static LanguageWithCode[] GetLanguages()
@@ -17,7 +21,7 @@ namespace ManagerServer.Globalization
             if (languages == null)
             {
                 var list = new List<LanguageWithCode>();
-                foreach (var file in EmbeddedAssets.GetDirectory("Translations"))
+                foreach (var file in files.GetDirectoryContents("translations"))
                 {
                     if (file.IsDirectory) continue;
                     if (!file.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
@@ -77,7 +81,7 @@ namespace ManagerServer.Globalization
                 // of its own. Only codes we actually enumerated from the manifest get that far.
                 if (!GetLanguages().Any(x => x.Code == code)) return;
 
-                var language = ReadLanguage(EmbeddedAssets.GetFile("Translations/" + code + ".json"));
+                var language = ReadLanguage(files.GetFileInfo("translations/" + code + ".json"));
                 if (language?.Strings == null) return;
 
                 ManagerServer.Globalization.Strings.translations[code] = language.Strings.ToFrozenDictionary();

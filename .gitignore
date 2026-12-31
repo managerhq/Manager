@@ -1,6 +1,7 @@
 ManagerServer/bin/
 ManagerServer/obj/
 ManagerServer/out/
+ManagerServer/wwwroot/translations/
 ManagerServer/.vs/
 ManagerServer/*.suo
 ManagerServer/*.user

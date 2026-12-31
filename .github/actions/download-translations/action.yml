@@ -1,0 +1,15 @@
+name: Download translations
+description: Downloads the current translations into ManagerServer/wwwroot/translations, where the server build embeds them.
+
+runs:
+  using: composite
+  steps:
+  - shell: bash
+    working-directory: ${{ github.workspace }}
+    run: |
+      curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output translations.zip https://translations.manager.io/translations.zip
+      mkdir -p ManagerServer/wwwroot/translations
+      unzip -q -o translations.zip -d ManagerServer/wwwroot/translations
+      rm translations.zip
+      # A release without translations must fail here rather than ship English-only.
+      ls ManagerServer/wwwroot/translations/*.json > /dev/null
