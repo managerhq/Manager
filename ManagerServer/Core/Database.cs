@@ -110,8 +110,7 @@ namespace ManagerServer
             else
             {
                 var o2 = new T() { Key = key };
-                singles = singles.SetItem(key, o2);
-                return o2;
+                return ImmutableInterlocked.GetOrAdd(ref singles, key, o2) as T;
             }
         }
 
@@ -132,8 +131,7 @@ namespace ManagerServer
             {
                 var o2 = (Model.Object)Activator.CreateInstance(type);
                 o2.Key = key;
-                singles = singles.SetItem(key, o2);
-                return o2;
+                return ImmutableInterlocked.GetOrAdd(ref singles, key, o2);
             }
         }
 
