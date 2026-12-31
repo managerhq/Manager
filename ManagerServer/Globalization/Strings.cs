@@ -185,7 +185,7 @@ namespace ManagerServer.Globalization
         public static string AccessTokens => Get(nameof(AccessTokens)) ?? "Access Tokens";
         public static string Manual => Get(nameof(Manual)) ?? "Manual";
         public static string CostOfGoodsSold => Get(nameof(CostOfGoodsSold)) ?? "Cost of goods sold";
-        public static string ReorderPoint => Get(nameof(QtyDesired)) ?? "Reorder point";
+        public static string ReorderPoint => Get(nameof(ReorderPoint)) ?? "Reorder point";
         public static string QtyDesired => Get(nameof(QtyDesired)) ?? "Qty desired";
         public static string QtyToBeAvailable => Get(nameof(QtyToBeAvailable)) ?? "Qty to be available";
         public static string QtyAvailable => Get(nameof(QtyAvailable)) ?? "Qty available";
